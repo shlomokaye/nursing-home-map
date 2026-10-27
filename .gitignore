@@ -1,0 +1,8 @@
+*.backup-*.html
+.tools/
+.preview/
+.claude/
+.gh-login/
+netlify-deploy/
+*.log
+.DS_Store
