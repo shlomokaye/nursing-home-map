@@ -832,13 +832,27 @@ svg.leaflet-image-layer.leaflet-interactive path {
   #sidebar.rail-mode .card-chevron { display:none !important; }
   #sidebar.rail-mode #sidebarRailToggle svg { transform: scaleX(-1); }
   #sidebar.rail-mode .card {
-    padding:9px 6px; margin-bottom:8px; display:flex; justify-content:center;
+    padding:9px 6px; margin-bottom:8px; display:flex; justify-content:center; min-width:0;
   }
   #sidebar.rail-mode .card h2 {
     font-size:0; margin:0; gap:0; justify-content:center; cursor:pointer;
   }
   #sidebar.rail-mode .card h2:hover .icon-chip { transform: scale(1.08); }
   #sidebar.rail-mode .icon-chip { transition: transform .15s ease; }
+  #sidebarResizeHandle {
+    position:absolute; top:16px; bottom:16px; width:10px; z-index:560; cursor:ew-resize;
+  }
+  #sidebarResizeHandle::after {
+    content:''; position:absolute; top:0; bottom:0; left:50%; width:2px; transform:translateX(-50%);
+    background:transparent; border-radius:2px; transition: background .15s ease;
+  }
+  #sidebarResizeHandle:hover::after, #sidebarResizeHandle.dragging::after { background: var(--accent); }
+  #sidebar.resizing {
+    transition:none !important;
+    backdrop-filter:none !important; -webkit-backdrop-filter:none !important;
+    background: rgba(12,12,16,.98);
+  }
+  @media (max-width: 820px) { #sidebarResizeHandle { display:none; } }
   .icon-chip {
     width:24px; height:24px; border-radius:7px; flex-shrink:0;
     background: linear-gradient(150deg, #629af2 0%, var(--accent) 55%, #2f5fb0 100%);
@@ -852,7 +866,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
   #sidebar {
     position:absolute; top:16px; left:16px; bottom:16px; width: 304px; z-index:550;
     background: rgba(15,15,19,.86); border:1px solid var(--panel-border); border-radius:18px;
-    padding: 16px 14px; overflow-y:auto; font-size: 13px;
+    padding: 16px 14px; overflow-y:auto; overflow-x:hidden; font-size: 13px;
     backdrop-filter: blur(24px) saturate(1.5); -webkit-backdrop-filter: blur(24px) saturate(1.5);
     box-shadow: 0 1px 0 var(--sheen) inset, 0 30px 70px -16px rgba(0,0,0,.7), 0 2px 10px rgba(0,0,0,.3);
     transition: width .32s cubic-bezier(.25,.46,.45,.94), padding .32s cubic-bezier(.25,.46,.45,.94);
@@ -864,7 +878,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
 
   .card {
     background: var(--panel-2-solid); border:1px solid var(--panel-border); border-radius:12px;
-    padding:14px; margin-bottom:12px;
+    padding:14px; margin-bottom:12px; min-width:276px; flex-shrink:0;
     box-shadow: 0 1px 3px rgba(0,0,0,.2), 0 1px 0 var(--sheen) inset;
   }
   .card.accent-gold { border-color: rgba(245,180,0,0.35); }
@@ -879,7 +893,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
   .card.collapsed .card-body { display:none; }
   .card.collapsed { padding-bottom:10px; }
   #sectionControls {
-    display:flex; align-items:center; gap:7px; margin-bottom:10px; padding:0 2px;
+    display:flex; align-items:center; gap:7px; margin-bottom:10px; padding:0 2px; min-width:276px;
     font-size:11px; color: var(--text-low); text-transform:uppercase; letter-spacing:.04em; font-weight:700;
   }
   #sectionControls .pill-btn { text-transform:none; letter-spacing:0; font-weight:500; padding:3px 9px; }
@@ -1185,6 +1199,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
   <div id="main">
     <button id="menuToggle"><svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><line x1="2" y1="4.5" x2="14" y2="4.5"/><line x1="2" y1="8" x2="14" y2="8"/><line x1="2" y1="11.5" x2="14" y2="11.5"/></svg>Filters</button>
     <div id="sidebarOverlay"></div>
+    <div id="sidebarResizeHandle" title="Drag to resize"></div>
     <div id="sidebar">
       <button id="sidebarClose" aria-label="Close filters">✕</button>
       <button id="sidebarRailToggle" title="Collapse to icons" aria-label="Collapse sidebar to icons">
@@ -1582,11 +1597,10 @@ function makeCardsCollapsible() {
     h2.appendChild(chevron);
     h2.classList.add('card-toggle');
     h2.addEventListener('click', () => {
-      const sidebar = document.getElementById('sidebar');
-      if (sidebar.classList.contains('rail-mode')) {
+      if (document.getElementById('sidebar').classList.contains('rail-mode')) {
         // In the collapsed icon rail, each icon is a destination, not a fold/unfold toggle —
         // clicking one expands the full sidebar straight to that section, open.
-        sidebar.classList.remove('rail-mode');
+        exitRailMode();
         card.classList.remove('collapsed');
         card.scrollIntoView({ behavior: 'smooth', block: 'start' });
         return;
@@ -1595,10 +1609,90 @@ function makeCardsCollapsible() {
     });
   });
 }
+
+// ---- sidebar rail mode: a narrow icon-only strip, entered either by dragging the resize
+// handle below the snap threshold or by the one-click toggle button — both funnel through
+// these two functions so neither one leaves a stale inline width fighting the other's CSS. ----
+const RAIL_WIDTH = 64, SIDEBAR_DEFAULT_WIDTH = 304, SIDEBAR_SNAP_BELOW = SIDEBAR_DEFAULT_WIDTH / 2;
+function enterRailMode() {
+  const sidebar = document.getElementById('sidebar');
+  sidebar.style.width = '';
+  sidebar.classList.add('rail-mode');
+  positionResizeHandle();
+}
+function exitRailMode(width) {
+  const sidebar = document.getElementById('sidebar');
+  sidebar.classList.remove('rail-mode');
+  sidebar.style.width = width ? width + 'px' : '';
+  positionResizeHandle();
+}
+function positionResizeHandle() {
+  const sidebar = document.getElementById('sidebar');
+  const handle = document.getElementById('sidebarResizeHandle');
+  if (!handle || window.innerWidth <= 820) return; // mobile: sidebar is a full-width drawer, no handle
+  const w = sidebar.classList.contains('rail-mode') ? RAIL_WIDTH : sidebar.getBoundingClientRect().width;
+  handle.style.left = (16 + w - 5) + 'px';
+}
 makeCardsCollapsible();
-document.getElementById('sidebarRailToggle').addEventListener('click', () => {
-  document.getElementById('sidebar').classList.toggle('rail-mode');
+positionResizeHandle();
+window.addEventListener('resize', positionResizeHandle);
+document.getElementById('sidebar').addEventListener('transitionend', (e) => {
+  if (e.propertyName === 'width') positionResizeHandle();
 });
+document.getElementById('sidebarRailToggle').addEventListener('click', () => {
+  if (document.getElementById('sidebar').classList.contains('rail-mode')) exitRailMode();
+  else enterRailMode();
+});
+
+// ---- sidebar drag-to-resize: grab the handle on the sidebar's right edge and drag — it only
+// ever shrinks from the default width (never wider), cutting off trailing letters as it goes;
+// past the halfway point it locks into rail mode exactly like the toggle button does. ----
+(function () {
+  const sidebar = document.getElementById('sidebar');
+  const handle = document.getElementById('sidebarResizeHandle');
+  const MAX_WIDTH = SIDEBAR_DEFAULT_WIDTH;
+  let dragging = false, startX = 0, startWidth = 0, startedInRail = false;
+  handle.addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    dragging = true;
+    startX = e.clientX;
+    startedInRail = sidebar.classList.contains('rail-mode');
+    startWidth = startedInRail ? RAIL_WIDTH : sidebar.getBoundingClientRect().width;
+    sidebar.classList.remove('rail-mode');
+    sidebar.classList.add('resizing');
+    handle.classList.add('dragging');
+    document.body.style.cursor = 'ew-resize';
+    document.body.style.userSelect = 'none';
+  });
+  window.addEventListener('mousemove', (e) => {
+    if (!dragging) return;
+    if (startedInRail && e.clientX > startX) {
+      startedInRail = false;
+      startWidth = SIDEBAR_DEFAULT_WIDTH;
+      startX = e.clientX;
+      sidebar.style.width = SIDEBAR_DEFAULT_WIDTH + 'px';
+      handle.style.left = (16 + SIDEBAR_DEFAULT_WIDTH - 5) + 'px';
+      return;
+    }
+    const newWidth = Math.max(RAIL_WIDTH, Math.min(MAX_WIDTH, startWidth + (e.clientX - startX)));
+    sidebar.style.width = newWidth + 'px';
+    handle.style.left = (16 + newWidth - 5) + 'px';
+  });
+  window.addEventListener('mouseup', () => {
+    if (!dragging) return;
+    dragging = false;
+    handle.classList.remove('dragging');
+    document.body.style.cursor = '';
+    document.body.style.userSelect = '';
+    sidebar.classList.remove('resizing');
+    const finalWidth = sidebar.getBoundingClientRect().width;
+    if (finalWidth <= SIDEBAR_SNAP_BELOW) {
+      enterRailMode();
+    } else {
+      positionResizeHandle();
+    }
+  });
+})();
 document.getElementById('collapseAll').addEventListener('click', () => {
   document.querySelectorAll('#sidebar .card').forEach(c => c.classList.add('collapsed'));
 });
