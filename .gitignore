@@ -1,4 +1,5 @@
 *.backup-*.html
+NH_ProviderInfo_*.csv
 .tools/
 .preview/
 .claude/

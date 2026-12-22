@@ -9,6 +9,14 @@ alongside it), so one fetch + transform is spliced into each in turn.
 
 Usage:
     python3 update_nursing_home_data.py
+    python3 update_nursing_home_data.py /path/to/already-downloaded/NH_ProviderInfo_*.csv
+        Use this form when CMS's site is blocking this script's own automated request (its
+        bot-detection has, at times, 403'd this script's request headers even though a real
+        browser loads the same URLs fine) — download the CSV yourself (or have it fetched via
+        a real browser) from https://data.cms.gov/provider-data/dataset/4pq5-n9py, then point
+        this script at the local file. It skips the metastore lookup entirely and reads the
+        "Processing Date" column already embedded in the CSV for the processed-date label,
+        same as the normal path does whenever that column is present.
 
 Run it any time — CMS republishes this dataset roughly monthly (check the "processed" date
 in any variant's header to see how stale it is). It's wired to a launchd job
@@ -226,16 +234,25 @@ def splice_into_html(html_text, rows_out, processed_date):
 
 
 def main():
-    print(f"Fetching dataset metadata from {METASTORE_URL} ...")
-    meta = fetch_json(METASTORE_URL)
-    download_url = meta["distribution"][0]["data"]["downloadURL"]
-    cms_modified = meta.get("modified", "")
-    print(f"  CMS last modified: {cms_modified}")
-    print(f"  CSV download URL:  {download_url}")
+    local_csv_arg = sys.argv[1] if len(sys.argv) > 1 else None
+    cms_modified = ""
 
-    print("Downloading CSV ...")
-    csv_bytes = fetch_bytes(download_url)
-    print(f"  Downloaded {len(csv_bytes):,} bytes")
+    if local_csv_arg:
+        local_csv_path = Path(local_csv_arg).expanduser()
+        print(f"Using already-downloaded CSV: {local_csv_path}")
+        csv_bytes = local_csv_path.read_bytes()
+        print(f"  Read {len(csv_bytes):,} bytes")
+    else:
+        print(f"Fetching dataset metadata from {METASTORE_URL} ...")
+        meta = fetch_json(METASTORE_URL)
+        download_url = meta["distribution"][0]["data"]["downloadURL"]
+        cms_modified = meta.get("modified", "")
+        print(f"  CMS last modified: {cms_modified}")
+        print(f"  CSV download URL:  {download_url}")
+
+        print("Downloading CSV ...")
+        csv_bytes = fetch_bytes(download_url)
+        print(f"  Downloaded {len(csv_bytes):,} bytes")
 
     print("Transforming ...")
     rows_out, skipped_non_state, skipped_no_latlon, processing_dates = transform(csv_bytes)
